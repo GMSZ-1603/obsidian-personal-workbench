@@ -9815,9 +9815,9 @@ class WorkbenchPlugin extends Plugin {
     /* 历史累计（v1.5.37）：热力图与活跃天数「只增不减」
        做法：每次刷新把当前快照的「某天篇数」与已存累计取 max，历史峰值永久保留；
        一篇笔记从昨天改到今天时，昨天那格不会归零。
-       存储只保留近 N 天（N = max(400, 热力可显示天数 + 60)，含今天），更早的键裁掉，避免 data.json 无限膨胀。 */
+       存储只保留近 N 天（N = max(500, 热力可显示天数 + 365)，含今天），更早的键裁掉，避免 data.json 无限膨胀。 */
     const _acc = Object.assign({}, this.settings.dailyCounts || {});
-    const _winDays = Math.max(400, ((this._heatCols || DEFAULT_HEAT_COLS) * 3) + 60);
+    const _winDays = Math.max(500, ((this._heatCols || DEFAULT_HEAT_COLS) * 3) + 365);
     const _keepFrom = dayStart - (_winDays - 1) * 86400000;
     let _accDirty = false;
     for (const [k, v] of dayHist) {
