@@ -8,6 +8,7 @@ const lunarLib = module.exports; // captured from lunar-javascript UMD bundle
 const { Plugin, PluginSettingTab, Setting, Notice, requestUrl, Component, ItemView, setIcon } = require("obsidian");
 
 const VIEW_TYPE_WORKBENCH = "personal-workbench-view";
+const HIST_KEEP_DAYS = 400; // 历史累计保留天数（固定常量：不随窗口宽度/运行环境变化；400 天 > 366，自然覆盖本年）
 const DEFAULT_HEAT_COLS = 24; // 热力图默认列数（无测量宽度时）
 
 /* 法定节假日（来源：国务院办公厅《关于2026年部分节假日安排的通知》国办发明电〔2025〕7号）
@@ -1319,10 +1320,10 @@ class WorkbenchPlugin extends Plugin {
     /* 历史累计（v1.5.37）：热力图与活跃天数「只增不减」
        做法：每次刷新把当前快照的「某天篇数」与已存累计取 max，历史峰值永久保留；
        一篇笔记从昨天改到今天时，昨天那格不会归零。
-       存储只保留近 N 天（N = max(400, 热力可显示天数 + 60)，含今天），更早的键裁掉，避免 data.json 无限膨胀。 */
+       存储固定只保留近 400 天（HIST_KEEP_DAYS，含今天；400 > 366 自然覆盖本年），与屏幕宽度、运行环境无关；
+       更早的键裁掉，避免 data.json 无限膨胀。 */
     const _acc = Object.assign({}, this.settings.dailyCounts || {});
-    const _winDays = Math.max(400, ((this._heatCols || DEFAULT_HEAT_COLS) * 3) + 60);
-    const _keepFrom = dayStart - (_winDays - 1) * 86400000;
+    const _keepFrom = dayStart - (HIST_KEEP_DAYS - 1) * 86400000; // 固定窗口，与热力图列数/屏幕宽度无关
     let _accDirty = false;
     for (const [k, v] of dayHist) {
       const _ms = new Date(k + "T00:00:00").getTime();
@@ -1782,7 +1783,9 @@ class WorkbenchPlugin extends Plugin {
 
   measureHeatmap(chart) {
     const w = chart.clientWidth;
-    const cols = w > 0 ? Math.max(6, Math.floor((w + 4) / 16)) : DEFAULT_HEAT_COLS;
+    // 列数上限 = 保留窗口能覆盖的最大天数，避免超宽屏画出没有历史数据的格子
+    const _maxCols = Math.floor(HIST_KEEP_DAYS / 3);
+    const cols = w > 0 ? Math.min(_maxCols, Math.max(6, Math.floor((w + 4) / 16))) : DEFAULT_HEAT_COLS;
     if (cols === (this._heatCols || DEFAULT_HEAT_COLS)) return;
     this._heatCols = cols;
     const hm = chart.querySelector(".dashboard-banner-heatmap");
