@@ -9770,22 +9770,14 @@ class WorkbenchPlugin extends Plugin {
     // 本周=自然周（周一~周日）：今天 0 点回退到本周一 0 点（v1.5.26 起；原为"今天-6天"滚动 7 天窗口）
     const _dowMon = (new Date(now.getFullYear(), now.getMonth(), now.getDate()).getDay() + 6) % 7; // 周一=0 … 周日=6
     const weekStart = dayStart - _dowMon * 86400000;
-    // 统计策略：先按全部 md 笔记的最后编辑时间(mtime)建立基线，再用编辑日志按天覆盖
+    /* 统计策略（v1.5.35）：活跃口径完全以笔记元属性 modified / updated 的日期为准。
+       依据：Frontmatter Date Manager 只在正文被修改时刷新该属性，改元属性、移动文件、重命名都不刷新；
+       因此不再使用 mtime，也不再使用编辑日志覆盖。没有该属性的笔记不计入活跃/期间/热力图统计。 */
 
     let total = 0, newMonth = 0, newWeek = 0, newQuarter = 0, newYear = 0, orphan = 0;
+    let noFmTime = 0; // 无元属性时间戳的笔记数（不参与活跃统计）
     const dayHist = new Map();
     const dayFiles = new Map(); // ymd -> [文件路径...]（热力图记录笔记用）
-    const _elog = this.settings.editLog || {};
-    const _mlog = this.settings.movedLog || {};
-    const _ilog = this.settings.importLog || {};
-    // 有正文编辑日志（数组明细）的笔记：期间/热力图/活跃天数统计完全以日志为准，
-    // 其 mtime 不再参与任何计数（防止"仅改元属性 / frontmatter updated 自动更新"改变 mtime 造成误计）
-    const _hasLog = new Set();
-    for (const [k, v] of Object.entries(_elog)) {
-      if (Array.isArray(v)) for (const p of v) if (typeof p === "string" && p) _hasLog.add(p);
-    }
-    // 从未编辑（导入/空笔记）：创建时间与最后编辑时间一致（<=3s）的文件不计入编辑统计（Obsidian stat.ctime=创建时间）
-    const neverEdited = new Set(files.filter(f => Math.abs((f.stat.mtime || 0) - (f.stat.ctime || 0)) <= 3000).map(f => f.path));
     const propKeys = new Set();
     const activeDates = new Set();
     const tags = new Map();
@@ -9801,15 +9793,15 @@ class WorkbenchPlugin extends Plugin {
       if (out > 0) hasOut.add(src);
     }
     let totalTasks = 0, doneTasks = 0;
-    const effMtimes = new Map(); // path -> 有效最后编辑时间（frontmatter.updated 优先，回退 mtime）
+    const effMtimes = new Map(); // path -> 元属性时间（null = 无 modified/updated）
     for (const file of files) {
       total++;
       const cache = this.app.metadataCache.getFileCache(file);
-      // 有效最后编辑时间：frontmatter updated（Frontmatter Date Manager 仅在正文修改时更新）优先，
-      // 回退 mtime；updated 解析失败或未来>1天（异常手写值）回退 mtime
-      let mt = file.stat.mtime;
+      // 活跃时间：只认 frontmatter 的 modified / updated
+      // （Frontmatter Date Manager 实际写 modified，兼容手写的 updated）
+      // 未来 >1 天的异常手写值视为无效，按"无元属性"处理，避免污染统计
+      let mt = null;
       if (cache && cache.frontmatter) {
-        // Frontmatter Date Manager 实际写的是 modified（仅在修改正文时更新），兼容 updated
         const _upd = cache.frontmatter.modified != null ? cache.frontmatter.modified : cache.frontmatter.updated;
         if (_upd != null) {
           const _ut = parseFmTime(_upd);
@@ -9817,14 +9809,14 @@ class WorkbenchPlugin extends Plugin {
         }
       }
       effMtimes.set(file.path, mt);
-      {
+      if (mt == null) {
+        noFmTime++;
+      } else {
         const _hymd = ymdOf(mt);
-        if (!(_mlog[_hymd] || []).includes(file.path) && !(_ilog[_hymd] || []).includes(file.path) && !neverEdited.has(file.path) && !_hasLog.has(file.path)) {
-          dayHist.set(_hymd, (dayHist.get(_hymd) || 0) + 1);
-          if (!dayFiles.has(_hymd)) dayFiles.set(_hymd, []);
-          dayFiles.get(_hymd).push(file.path);
-          activeDates.add(_hymd);
-        }
+        dayHist.set(_hymd, (dayHist.get(_hymd) || 0) + 1);
+        if (!dayFiles.has(_hymd)) dayFiles.set(_hymd, []);
+        dayFiles.get(_hymd).push(file.path);
+        activeDates.add(_hymd);
       }
       if (!hasOut.has(file.path) && !isTarget.has(file.path)) orphan++;
       if (cache && cache.frontmatter) for (const k of Object.keys(cache.frontmatter)) propKeys.add(String(k).trim());
@@ -9842,45 +9834,29 @@ class WorkbenchPlugin extends Plugin {
         if (li.task !== undefined) { totalTasks++; if (li.task === "x" || li.task === "X") doneTasks++; }
       }
     }
-    // 编辑日志有记录的日期，以逐次编辑计数覆盖 mtime 基线（值可能是数字=篇数，或数组=文件列表）
-    for (const [k, v] of Object.entries(_elog)) {
-      if (v == null) continue;
-      const n = Array.isArray(v) ? v.length : (typeof v === "number" ? v : 0);
-      if (n > 0) { dayHist.set(k, n); activeDates.add(k); }
-      // 数组=真编辑明细（v1.5.0 起历史也存数组）；数字=旧版压缩（无明细），保留基线列表作回填
-      if (Array.isArray(v) && v.length) dayFiles.set(k, [...v]);
-    }
-    // 本周/本月编辑数：按"期间内编辑过的不同笔记数"（文件级去重：mtime 最后编辑 + 编辑日志文件列表）
+    // 本周/本月/本季/本年：按"期间内元属性时间戳落在区间内的不同笔记数"（文件级去重）
     newMonth = 0; newWeek = 0;
     {
       const _wkF = new Set(), _mF = new Set(), _qF = new Set(), _yF = new Set();
       for (const file of files) {
-        const _mt = effMtimes.get(file.path) || file.stat.mtime;
-        if ((_mlog[ymdOf(_mt)] || []).includes(file.path) || (_ilog[ymdOf(_mt)] || []).includes(file.path) || neverEdited.has(file.path) || _hasLog.has(file.path)) continue;
+        const _mt = effMtimes.get(file.path);
+        if (_mt == null) continue; // 无元属性时间：不进入活跃统计
         if (_mt >= yearStart) _yF.add(file.path);
         if (_mt >= quarterStart) _qF.add(file.path);
         if (_mt >= monthStart) _mF.add(file.path);
         if (_mt >= weekStart) _wkF.add(file.path);
-      }
-      for (const [k, v] of Object.entries(_elog)) {
-        if (!Array.isArray(v) || !v.length) continue;
-        const _ms = new Date(k + "T00:00:00").getTime();
-        const _mv = [...(_mlog[k] || []), ...(_ilog[k] || [])];
-        if (_ms >= yearStart) for (const p of v) if (!_mv.includes(p) && !neverEdited.has(p)) _yF.add(p);
-        if (_ms >= quarterStart) for (const p of v) if (!_mv.includes(p) && !neverEdited.has(p)) _qF.add(p);
-        if (_ms >= monthStart) for (const p of v) if (!_mv.includes(p) && !neverEdited.has(p)) _mF.add(p);
-        if (_ms >= weekStart) for (const p of v) if (!_mv.includes(p) && !neverEdited.has(p)) _wkF.add(p);
       }
       newMonth = _mF.size; newWeek = _wkF.size;
       newQuarter = _qF.size; newYear = _yF.size;
     }
     return {
       totalNotes: total,
+      noFmTime,
       noteList: (() => {
         const _out = [];
         for (const f of files) {
-          const _fm = effMtimes.get(f.path) || f.stat.mtime;
-          if ((_mlog[ymdOf(_fm)] || []).includes(f.path) || (_ilog[ymdOf(_fm)] || []).includes(f.path) || neverEdited.has(f.path) || _hasLog.has(f.path)) continue;
+          const _fm = effMtimes.get(f.path);
+          if (_fm == null) continue;
           _out.push({ p: f.path, m: _fm });
         }
         return _out;
@@ -10058,20 +10034,15 @@ class WorkbenchPlugin extends Plugin {
         const _wd = (this._heatCols || DEFAULT_HEAT_COLS) * 3;
         const _wStart = new Date();
         _wStart.setHours(0, 0, 0, 0);
-        const _hsK = ymdOf(_wStart.getTime() - (_wd - 1) * 86400000);
-        let _heatN = 0;
         const _wMs = _wStart.getTime() - (_wd - 1) * 86400000;
-        if (stats.noteList && stats.noteList.length) {
+        let _heatN = 0;
+        {
+          // 近 N 天：同样只按元属性日期统计（同篇多天只算 1 篇）
           const _set = new Set();
-          for (const f of stats.noteList) if (f.m >= _wMs) _set.add(f.p);
-          const _el2 = this.settings.editLog || {};
-          for (const [k, v] of Object.entries(_el2)) {
-            if (!Array.isArray(v) || !v.length) continue;
-            if (new Date(k + "T00:00:00").getTime() >= _wMs) for (const p of v) _set.add(p);
+          for (const [k, arr] of (stats.dayFiles || new Map())) {
+            if (new Date(k + "T00:00:00").getTime() >= _wMs) for (const p of arr) _set.add(p);
           }
           _heatN = _set.size;
-        } else if (stats.dayHist) {
-          for (const [k, v] of stats.dayHist.entries()) if (k >= _hsK) _heatN += v;
         }
         [["本周", stats.newThisWeek], ["本月", stats.newThisMonth], ["本季", stats.newThisQuarter], ["本年", stats.newThisYear], ["近" + _wd + "天", _heatN]]
           .forEach(([l, n]) => sub.createSpan({ cls: "dashboard-banner-stat-sub-item", text: `${l}${n}篇` }));
