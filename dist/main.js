@@ -8645,26 +8645,6 @@ function weekendRest(settings, y, m, d, dow) {
   return true;
 }
 
-/* ============ 热力图记录笔记（生成/追加，永久保留） ============ */
-const HEATMAP_LOG_PATH = "统计/热力图编辑记录.md";
-const HEATMAP_LOG_HEADER = "# 热力图编辑记录\n\n> 由 personal-workbench 插件自动生成 · 记录每日编辑明细 · 已有内容永久保留\n\n";
-
-/* 单个日期的 block 文本：## 日期 · 编辑 N 篇 + wiki 链接列表 */
-function heatmapSection(ymd, paths) {
-  const list = paths && paths.length ? paths : [];
-  const lines = [`## ${ymd} · 编辑 ${list.length} 篇`];
-  for (const p of list) lines.push(`- [[${p}]]`);
-  return lines.join("\n");
-}
-
-/* 计算待追加日期（未写入过的，升序）；返回 null 表示无新增 */
-function heatmapPendingDates(dayFiles, written) {
-  const w = new Set(written || []);
-  const keys = Object.keys(dayFiles).filter(k => (dayFiles[k] || []).length > 0);
-  const pending = keys.filter(k => !w.has(k)).sort();
-  return pending.length ? pending : null;
-}
-
 /* 解析任务文本中的时间描述（如 上午9点 / 下午1点半 / 14:00）→ 当日分钟数；无法解析返回 null */
 function parseTaskTime(text) {
   if (!text) return null;
@@ -9358,11 +9338,6 @@ class WorkbenchPlugin extends Plugin {
       name: "打开个人工作台",
       callback: () => this.openWorkbenchView()
     });
-    this.addCommand({
-      id: "update-heatmap-log",
-      name: "生成/更新热力图记录",
-      callback: () => { this._lastHeatLog = 0; this.updateHeatmapLog(); }
-    });
     this.addRibbonIcon("layout-dashboard", "打开个人工作台", () => this.openWorkbenchView());
 
     this.addSettingTab(new WorkbenchSettingTab(this.app, this));
@@ -9371,10 +9346,6 @@ class WorkbenchPlugin extends Plugin {
     this._backfillImport();
     // 元属性判断基线：异步预扫全库正文 hash（仅改 frontmatter 的保存不计入编辑）
     this._initBodyHashes();
-    // 热力图记录笔记：启动后生成/追加（只增不改）
-    this.app.workspace.onLayoutReady(() => {
-      window.setTimeout(() => { this._lastHeatLog = 0; this.updateHeatmapLog(); }, 1500);
-    });
   }
 
   /* 恢复持久化的天气缓存（重启不重复请求）*/
@@ -9882,50 +9853,6 @@ class WorkbenchPlugin extends Plugin {
     };
   }
 
-  /* 生成/更新「统计/热力图编辑记录.md」：只增不改，已有内容永久保留
-     首次（笔记不存在）：全量写入所有有明细的日期（含历史回填），倒序；
-     之后：仅把未写入过的日期 block 追加到文件末尾 */
-  async updateHeatmapLog() {
-    try {
-      if (!this.app || !this.app.vault) return;
-      const stats = this.computeStats();
-      const dayFiles = stats.dayFiles;
-      if (!dayFiles || !dayFiles.size) return;
-      const vault = this.app.vault;
-      // 确保目录存在（vault.create 不会自动建目录）
-      const dir = HEATMAP_LOG_PATH.split("/").slice(0, -1).join("/");
-      if (dir && !vault.getAbstractFileByPath(dir)) {
-        try { await vault.createFolder(dir); } catch (e) { /* 已存在则忽略 */ }
-      }
-      const exFile = vault.getAbstractFileByPath(HEATMAP_LOG_PATH);
-      const exists = !!(exFile && exFile.extension === "md");
-      const written = new Set(this.settings.heatmapLogWritten || []);
-      const keys = [...dayFiles.keys()].filter(k => (dayFiles.get(k) || []).length > 0);
-      let blocks = "", newWritten = [];
-      if (!exists) {
-        // 全量重建：全部日期（倒序），写入后全部标记已写
-        blocks = [...keys].sort().reverse().map(k => heatmapSection(k, dayFiles.get(k))).join("\n\n");
-        newWritten = keys;
-      } else {
-        const pending = heatmapPendingDates(Object.fromEntries(dayFiles), [...written]);
-        if (!pending) return;
-        blocks = pending.map(k => heatmapSection(k, dayFiles.get(k))).join("\n\n");
-        newWritten = pending;
-      }
-      if (!blocks) return;
-      if (!exists) {
-        await vault.create(HEATMAP_LOG_PATH, HEATMAP_LOG_HEADER + blocks + "\n");
-      } else {
-        const cur = await vault.cachedRead(exFile);
-        const sep = cur.endsWith("\n") ? "" : "\n";
-        await vault.modify(exFile, cur + sep + blocks + "\n");
-      }
-      for (const k of newWritten) written.add(k);
-      this.settings.heatmapLogWritten = [...written];
-      await this.saveSettings();
-    } catch (e) { console.error("workbench updateHeatmapLog", e); }
-  }
-
   /* ---- 工作台渲染 ---- */
   async renderDashboard(el, ctx, state) {
     if (state.loading) return;
@@ -10052,11 +9979,6 @@ class WorkbenchPlugin extends Plugin {
       this._lastStats = stats;
       this.renderHeatmap(hm, stats.dayHist);
       this.scheduleHeatmapMeasure(el);
-      // 热力图记录笔记：节流自动追加（每 5 分钟最多一次；当天新编辑会在下次刷新时补录）
-      if (!this._lastHeatLog || Date.now() - this._lastHeatLog > 5 * 60 * 1000) {
-        this._lastHeatLog = Date.now();
-        this.updateHeatmapLog();
-      }
 
       /* 右栏：4 个进度指标（名称+值+进度条） */
       const right = bs.createDiv({ cls: "dashboard-banner-stat-col dashboard-banner-stat-col--right" });
@@ -10786,7 +10708,7 @@ class WorkbenchSettingTab extends PluginSettingTab {
 
 /* 测试钩子（仅用于构建期自测） */
 if (typeof globalThis !== "undefined") {
-  globalThis.__wb_test = { parseBirthdayDate, parseCnDay, lunarHasDay, lunarBirthdaySolar, lunarBirthdayAge, lunarMonthCn, fmtDate, dayOfYear, daysInYear, dailyQuote, splitQuote, bodyText, bodyHash, parseFmTime, parseTaskTime, isoWeek, weekendRest, yearWeekends, heatmapSection, heatmapPendingDates, HEATMAP_LOG_PATH, expandActivityDates, buildActivityMap, ACTIVITY_DEFAULT_COLOR, expandLifeDates, parseDataFile, restFromTable, parseLifeRow, lunarLib, fetchWeather, fetchQWeather, fetchQWeatherExtra, fetchOpenMeteoExtra, QW_ICONS };
+  globalThis.__wb_test = { parseBirthdayDate, parseCnDay, lunarHasDay, lunarBirthdaySolar, lunarBirthdayAge, lunarMonthCn, fmtDate, dayOfYear, daysInYear, dailyQuote, splitQuote, bodyText, bodyHash, parseFmTime, parseTaskTime, isoWeek, weekendRest, yearWeekends, expandActivityDates, buildActivityMap, ACTIVITY_DEFAULT_COLOR, expandLifeDates, parseDataFile, restFromTable, parseLifeRow, lunarLib, fetchWeather, fetchQWeather, fetchQWeatherExtra, fetchOpenMeteoExtra, QW_ICONS };
 }
 
 module.exports = WorkbenchPlugin;
