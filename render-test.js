@@ -616,6 +616,25 @@ const app = {
     const _st3 = plugin.computeStats();
     check("编辑日志不再覆盖活跃口径", !((_st3.dayFiles && _st3.dayFiles.get("2020-01-16")) || []).includes(_pick2.path), "日志日期命中应为false");
     delete plugin.settings.editLog;
+    // v1.5.37：只增不减 —— 同一篇从 D-10 迁到 D0，D-10 的累计不归零
+    {
+      const _fmtD = (dt) => dt.getFullYear() + "-" + String(dt.getMonth() + 1).padStart(2, "0") + "-" + String(dt.getDate()).padStart(2, "0");
+      const _zero = new Date(); _zero.setHours(0, 0, 0, 0);
+      const _d0 = _fmtD(_zero);
+      const _d10 = _fmtD(new Date(_zero.getTime() - 10 * 86400000));
+      const _bak = plugin.settings.dailyCounts;
+      plugin.settings.dailyCounts = {};
+      const _mk = (ymd) => { plugin.app.metadataCache.getFileCache = (f) => (f && f.path === _pick2.path ? { frontmatter: { modified: ymd + " 08:00" }, tags: [], listItems: [] } : null); };
+      _mk(_d10);
+      plugin.computeStats();
+      _mk(_d0);
+      const _stA = plugin.computeStats();
+      const _nOld = (_stA.dayHist && _stA.dayHist.get(_d10)) || 0;
+      const _nToday = (_stA.dayHist && _stA.dayHist.get(_d0)) || 0;
+      check("只增不减：旧日期不因迁移归零", _nOld >= 1 && _nToday >= 1, "旧=" + _nOld + " 今=" + _nToday);
+      plugin.settings.dailyCounts = _bak;
+      plugin.app.metadataCache.getFileCache = _origCache;
+    }
   } else {
     check("统计口径（库中 md 存在）", false, "库中无 md 笔记");
   }

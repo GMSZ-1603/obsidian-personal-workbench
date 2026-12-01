@@ -8584,6 +8584,7 @@ const DEFAULT_SETTINGS = {
   sdStart: "double",
   manualWeeks: {},
   heatmapLogWritten: [],
+  dailyCounts: {},
   editLog: {}
 };
 
@@ -9370,6 +9371,12 @@ class WorkbenchPlugin extends Plugin {
     await this.saveData(this.settings);
   }
 
+  /* 每日篇数累计的落盘防抖（统计刷新频繁，避免每次都写 data.json） */
+  _scheduleSaveDailyCounts() {
+    if (this._dcTimer) return;
+    this._dcTimer = setTimeout(() => { this._dcTimer = null; this.saveSettings(); }, 1500);
+  }
+
   async openWorkbenchView() {
     const { workspace } = this.app;
     const leaves = workspace.getLeavesOfType(VIEW_TYPE_WORKBENCH);
@@ -9805,7 +9812,30 @@ class WorkbenchPlugin extends Plugin {
         if (li.task !== undefined) { totalTasks++; if (li.task === "x" || li.task === "X") doneTasks++; }
       }
     }
-    // 本周/本月/本季/本年：按"期间内元属性时间戳落在区间内的不同笔记数"（文件级去重）
+    /* 历史累计（v1.5.37）：热力图与活跃天数「只增不减」
+       做法：每次刷新把当前快照的「某天篇数」与已存累计取 max，历史峰值永久保留；
+       一篇笔记从昨天改到今天时，昨天那格不会归零。
+       存储只保留近 N 天（N = max(400, 热力可显示天数 + 60)，含今天），更早的键裁掉，避免 data.json 无限膨胀。 */
+    const _acc = Object.assign({}, this.settings.dailyCounts || {});
+    const _winDays = Math.max(400, ((this._heatCols || DEFAULT_HEAT_COLS) * 3) + 60);
+    const _keepFrom = dayStart - (_winDays - 1) * 86400000;
+    let _accDirty = false;
+    for (const [k, v] of dayHist) {
+      const _ms = new Date(k + "T00:00:00").getTime();
+      if (!(_ms >= _keepFrom)) continue;
+      if ((_acc[k] || 0) < v) { _acc[k] = v; _accDirty = true; }
+    }
+    for (const k of Object.keys(_acc)) {
+      const _ms = new Date(k + "T00:00:00").getTime();
+      if (!(_ms >= _keepFrom)) { delete _acc[k]; _accDirty = true; }
+    }
+    if (_accDirty) {
+      this.settings.dailyCounts = _acc;
+      this._scheduleSaveDailyCounts();
+    }
+    // 热力图改用历史累计；累计日期并入活跃日期，使「活跃天数」也不因迁移而减少
+    const histDayHist = new Map(Object.entries(_acc));
+    for (const k of histDayHist.keys()) activeDates.add(k);    // 本周/本月/本季/本年：按"期间内元属性时间戳落在区间内的不同笔记数"（文件级去重）
     newMonth = 0; newWeek = 0;
     {
       const _wkF = new Set(), _mF = new Set(), _qF = new Set(), _yF = new Set();
@@ -9833,7 +9863,7 @@ class WorkbenchPlugin extends Plugin {
         return _out;
       })(),
       dayFiles, // ymd -> [路径]（热力图记录笔记明细）
-      dayHist,
+      dayHist: histDayHist, // ymd -> 篇数（历史累计，只增不减）
       newThisMonth: newMonth,
       newThisWeek: newWeek,
       newThisQuarter: newQuarter,
