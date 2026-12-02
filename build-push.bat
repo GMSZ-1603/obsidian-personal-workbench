@@ -17,7 +17,7 @@ REM  the code page active at launch; in-file chcp does not re-decode it.
 REM ============================================================
 set DEV=C:\Users\admin\Doubao\chats\2026-09-03\new-chat-1\workbench-plugin
 REM doc path auto-detect: Win10-LB uses "项目", DELL-7480 uses "安排"
-if exist "D:\Obsidian\Second Brain\项目\Obsidian个人工作台插件开发与发布标准操作文档.md" (set DOC=D:\Obsidian\Second Brain\项目\Obsidian个人工作台插件开发与发布标准操作文档.md) else (set DOC=D:\Obsidian\Second Brain\Obsidian个人工作台插件开发与发布标准操作文档)
+if exist "D:\Obsidian\Second Brain\生活\Obsidian个人工作台，插件开发与发布标准操作文档.md" (set DOC=D:\Obsidian\Second Brain\生活\Obsidian个人工作台，插件开发与发布标准操作文档.md) else (set DOC=D:\Obsidian\Second Brain\Obsidian个人工作台，插件开发与发布标准操作文档)
 set SHARE=Y:\Obsidian插件同步\个人工作台
 set LOCAL=D:\Obsidian\Second Brain\.obsidian\plugins\personal-workbench
 set ZIP=%SHARE%\personal-workbench-开发源码包-2026-09-09.zip
@@ -32,7 +32,7 @@ echo [0/6] sync from share ...
 if not exist "%ZIP%" (echo [ERROR] zip not found: %ZIP% & goto err)
 tar -xf "%ZIP%" -C "%DEV%" dist/main.js dist/styles.css dist/manifest.json manifest.json versions.json main.js styles.css 2>nul
 echo      synced dist + version files (dist/versions.json absent in zip is OK)
-if exist "%SHARE%\docs\Obsidian个人工作台插件开发与发布标准操作文档.md" (copy /y "%SHARE%\docs\Obsidian个人工作台插件开发与发布标准操作文档.md" "%DOC%" >nul & echo      doc synced) else (echo [WARN] share docs missing)
+if exist "%SHARE%\docs\Obsidian个人工作台，插件开发与发布标准操作文档.md" (copy /y "%SHARE%\docs\Obsidian个人工作台，插件开发与发布标准操作文档.md" "%DOC%" >nul & echo      doc synced) else (echo [WARN] share docs missing)
 findstr /c:"c.data.length" "dist\main.js" >nul || (echo [ERROR] dist/main.js lacks cache fix, check share package & goto err)
 echo      dist/main.js verified
 

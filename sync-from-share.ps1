@@ -42,7 +42,7 @@ foreach ($it in $items) {
 Write-Host "  zip 同步完成，共 $($items.Count) 个条目"
 
 # 3) 从共享 docs 拉最新开发文档到本地（防止本地旧文档在 build-push 时覆盖共享新版）
-$shareDoc = Join-Path $Share "docs\Obsidian个人工作台插件开发与发布标准操作文档.md"
+$shareDoc = Join-Path $Share "docs\Obsidian个人工作台，插件开发与发布标准操作文档.md"
 if (Test-Path $shareDoc) {
   Copy-Item $shareDoc $Doc -Force
   Write-Host "  文档已同步: $Doc ($((Get-Item $Doc).Length)B)"
